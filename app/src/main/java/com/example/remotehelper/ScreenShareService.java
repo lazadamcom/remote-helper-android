@@ -1,4 +1,4 @@
-// Keep your existing "package ...;" line at the top if your file has one.
+package com.example.remotehelper;
 
 import android.app.Service;
 import android.content.Intent;
@@ -8,7 +8,6 @@ import android.os.Looper;
 
 import androidx.annotation.Nullable;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
@@ -24,6 +23,11 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class ScreenShareService extends Service {
+
+    public static final String ACTION_STOP = "com.example.remotehelper.ACTION_STOP";
+    public static final String EXTRA_RESULT_CODE = "extra_result_code";
+    public static final String EXTRA_RESULT_DATA = "extra_result_data";
+    public static final String EXTRA_ROOM_CODE = "extra_room_code";
 
     private static final String NTFY_BASE = "https://ntfy.sh";
     private static final long POLL_INTERVAL_MS = 1500L;
@@ -46,8 +50,15 @@ public class ScreenShareService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && intent.getStringExtra("room") != null) {
-            String requestedRoom = intent.getStringExtra("room").trim();
+        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+            isRunning = false;
+            mainHandler.removeCallbacks(pollViewerRunnable);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+
+        if (intent != null && intent.getStringExtra(EXTRA_ROOM_CODE) != null) {
+            String requestedRoom = intent.getStringExtra(EXTRA_ROOM_CODE).trim();
             if (!requestedRoom.isEmpty()) {
                 currentRoom = requestedRoom;
             }
@@ -56,9 +67,8 @@ public class ScreenShareService extends Service {
         isRunning = true;
         seenViewerMessageIds.clear();
 
-        // TODO 1: Create your PeerConnection + MediaProjection screen track,
-        // create an SDP offer, setLocalDescription(offer), and call:
-        // sendOfferToViewer(currentRoom, offer.description);
+        // TODO 1: Start your foreground service notification + MediaProjection/PeerConnection offer,
+        // then call sendOfferToViewer(currentRoom, offer.description);
 
         mainHandler.removeCallbacks(pollViewerRunnable);
         mainHandler.post(pollViewerRunnable);
@@ -66,7 +76,6 @@ public class ScreenShareService extends Service {
         return START_STICKY;
     }
 
-    // Call this once your local SDP offer is ready
     public void sendOfferToViewer(String room, String sdp) {
         networkExecutor.execute(() -> {
             try {
@@ -79,7 +88,6 @@ public class ScreenShareService extends Service {
         });
     }
 
-    // Call this inside your WebRTC onIceCandidate callback for each host candidate
     public void sendHostCandidate(String room, String sdpMid, int sdpMLineIndex, String candidateSdp) {
         networkExecutor.execute(() -> {
             try {
@@ -134,8 +142,7 @@ public class ScreenShareService extends Service {
                         String answerSdp = signal.optString("sdp", "");
                         if (!answerSdp.isEmpty()) {
                             mainHandler.post(() -> {
-                                // TODO 2: Apply remote answer SDP to your PeerConnection:
-                                // peerConnection.setRemoteDescription(new SessionDescription(Type.ANSWER, answerSdp), ...)
+                                // TODO 2: Apply remote answer SDP to your PeerConnection
                             });
                         }
                     } else if ("candidate".equals(type)) {
@@ -146,8 +153,7 @@ public class ScreenShareService extends Service {
                             String candidate = candObj.optString("candidate", "");
                             if (!candidate.isEmpty()) {
                                 mainHandler.post(() -> {
-                                    // TODO 3: Add remote ICE candidate to your PeerConnection:
-                                    // peerConnection.addIceCandidate(new IceCandidate(sdpMid, sdpMLineIndex, candidate))
+                                    // TODO 3: Add remote ICE candidate to your PeerConnection
                                 });
                             }
                         }
