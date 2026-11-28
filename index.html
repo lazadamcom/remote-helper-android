@@ -9,20 +9,20 @@
     .controls { display: flex; gap: 8px; margin-bottom: 12px; }
     input, button { padding: 10px 14px; font-size: 16px; border-radius: 6px; border: none; }
     button { background: #16a34a; color: #fff; font-weight: 600; cursor: pointer; }
-    video { width: 100%; max-height: 80vh; background: #000; border-radius: 8px; }
+    video { width: 100%; max-height: 75vh; background: #000; border-radius: 8px; }
     #status { margin-bottom: 10px; color: #cbd5e1; }
   </style>
 </head>
 <body>
   <div id="status">Status: Enter room code and tap Connect</div>
   <div class="controls">
-    <input id="roomInput" value="1234" placeholder="Room Code" />
+    <input id="roomInput" value="1994" placeholder="Room Code" />
     <button id="connectBtn">Connect</button>
   </div>
   <video id="remoteVideo" autoplay playsinline muted controls></video>
 
   <script>
-    const FIREBASE_DB_URL = "https://remote-helper-63fc3-default-rtdb.asia-southeast1.firebasedatabase.app";
+    const NTFY_BASE = "https://ntfy.sh";
     const statusEl = document.getElementById("status");
     const roomInput = document.getElementById("roomInput");
     const connectBtn = document.getElementById("connectBtn");
@@ -30,17 +30,32 @@
 
     let pc = null;
     let pollTimer = null;
-    let seenHostCandidates = 0;
     let offerApplied = false;
+    let seenIds = new Set();
+
+    function hostTopic(room) {
+      return `rh-${room}-host`;
+    }
+
+    function viewerTopic(room) {
+      return `rh-${room}-viewer`;
+    }
+
+    async function sendSignal(topic, payload) {
+      await fetch(`${NTFY_BASE}/${topic}`, {
+        method: "POST",
+        body: JSON.stringify(payload)
+      });
+    }
 
     connectBtn.addEventListener("click", async () => {
-      const room = (roomInput.value || "1234").trim();
+      const room = (roomInput.value || "1994").trim();
       if (pollTimer) clearInterval(pollTimer);
       if (pc) pc.close();
 
       offerApplied = false;
-      seenHostCandidates = 0;
-      statusEl.textContent = "Status: Waiting for host offer in room " + room + "...";
+      seenIds = new Set();
+      statusEl.textContent = `Status: Waiting for host offer in room ${room}...`;
 
       pc = new RTCPeerConnection({
         iceServers: [{ urls: "stun:stun.l.google.com:19302" }]
@@ -55,61 +70,53 @@
 
       pc.onicecandidate = async (event) => {
         if (event.candidate) {
-          await fetch(`${FIREBASE_DB_URL}/rooms/${room}/viewerCandidates.json`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              sdpMid: event.candidate.sdpMid,
-              sdpMLineIndex: event.candidate.sdpMLineIndex,
-              candidate: event.candidate.candidate
-            })
+          await sendSignal(viewerTopic(room), {
+            type: "candidate",
+            candidate: event.candidate
           });
         }
       };
 
       pollTimer = setInterval(async () => {
         try {
-          if (!offerApplied) {
-            const offerRes = await fetch(`${FIREBASE_DB_URL}/rooms/${room}/offer.json`);
-            const offerData = await offerRes.json();
-            if (offerData && offerData.sdp) {
+          const res = await fetch(`${NTFY_BASE}/${hostTopic(room)}/json?poll=1&since=10m`);
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const text = await res.text();
+          const lines = text.trim().split("\n").filter(Boolean);
+
+          for (const line of lines) {
+            const msg = JSON.parse(line);
+            if (msg.event !== "message" || !msg.id || seenIds.has(msg.id)) continue;
+            seenIds.add(msg.id);
+
+            let data;
+            try {
+              data = JSON.parse(msg.message);
+            } catch {
+              continue;
+            }
+
+            if (data.type === "offer" && !offerApplied && data.sdp) {
               offerApplied = true;
               await pc.setRemoteDescription(new RTCSessionDescription({
                 type: "offer",
-                sdp: offerData.sdp
+                sdp: data.sdp
               }));
               const answer = await pc.createAnswer();
               await pc.setLocalDescription(answer);
-              await fetch(`${FIREBASE_DB_URL}/rooms/${room}/answer.json`, {
-                method: "PUT",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  type: "answer",
-                  sdp: answer.sdp
-                })
+              await sendSignal(viewerTopic(room), {
+                type: "answer",
+                sdp: answer.sdp
               });
-              statusEl.textContent = "Status: Answer sent, establishing video...";
-            }
-          }
-
-          const candRes = await fetch(`${FIREBASE_DB_URL}/rooms/${room}/hostCandidates.json`);
-          const candMap = await candRes.json();
-          if (candMap && typeof candMap === "object") {
-            const keys = Object.keys(candMap);
-            if (keys.length > seenHostCandidates) {
-              for (let i = seenHostCandidates; i < keys.length; i++) {
-                const c = candMap[keys[i]];
-                if (c && c.candidate) {
-                  await pc.addIceCandidate(new RTCIceCandidate(c));
-                }
-              }
-              seenHostCandidates = keys.length;
+              statusEl.textContent = `Status: Answer sent for room ${room}, connecting video...`;
+            } else if (data.type === "candidate" && data.candidate && offerApplied) {
+              await pc.addIceCandidate(new RTCIceCandidate(data.candidate));
             }
           }
         } catch (err) {
-          statusEl.textContent = "Status: Connection error — " + err.message;
+          statusEl.textContent = `Status: Connection error — ${err.message}`;
         }
-      }, 1000);
+      }, 1500);
     });
   </script>
 </body>
