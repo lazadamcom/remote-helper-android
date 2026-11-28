@@ -236,18 +236,39 @@ public class ScreenShareService extends Service {
         width = width - (width % 2);
         height = height - (height % 2);
 
-        surfaceTextureHelper = SurfaceTextureHelper.create("ScreenCaptureThread", eglBase.getEglBaseContext());
-        videoSource = peerConnectionFactory.createVideoSource(true);
+        
+surfaceTextureHelper = SurfaceTextureHelper.create(
+    "ScreenCaptureThread",
+    eglBase.getEglBaseContext()
+);
 
-        screenCapturer = new ScreenCapturerAndroid(projectionData, new MediaProjection.Callback() {
-            @Override
-            public void onStop() {
-                stopStreamingAndService();
-            }
-        });
+videoSource = peerConnectionFactory.createVideoSource(true);
 
-        screenCapturer.initialize(surfaceTextureHelper, this, videoSource.getCapturerObserver());
-        screenCapturer.startCapture(width, height, 15);
+videoTrack = peerConnectionFactory.createVideoTrack(
+    "screen_video_track",
+    videoSource
+);
+
+videoTrack.setEnabled(true);
+
+screenCapturer = new ScreenCapturerAndroid(
+    projectionData,
+    new MediaProjection.Callback() {
+        @Override
+        public void onStop() {
+            stopStreamingAndService();
+        }
+    }
+);
+
+screenCapturer.initialize(
+    surfaceTextureHelper,
+    this,
+    videoSource.getCapturerObserver()
+);
+
+screenCapturer.startCapture(width, height, 15);
+
 
         videoTrack = peerConnectionFactory.createVideoTrack("screen_video_track", videoSource);
         videoTrack.setEnabled(true);
