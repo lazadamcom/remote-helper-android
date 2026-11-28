@@ -29,14 +29,28 @@
     const videoEl = document.getElementById("remoteVideo");
 
     const ICE_SERVERS = [
-      { urls: "stun:stun.l.google.com:19302" },
       {
-        urls: [
-          "turn:YOUR_TURN_SERVER_HOST:80",
-          "turn:YOUR_TURN_SERVER_HOST:443?transport=tcp"
-        ],
-        username: "YOUR_TURN_USERNAME",
-        credential: "YOUR_TURN_PASSWORD"
+        urls: "stun:stun.relay.metered.ca:80"
+      },
+      {
+        urls: "turn:global.relay.metered.ca:80",
+        username: "66060a1f63714991bab68336",
+        credential: "j7hEjSN8cOcSLYO3"
+      },
+      {
+        urls: "turn:global.relay.metered.ca:80?transport=tcp",
+        username: "66060a1f63714991bab68336",
+        credential: "j7hEjSN8cOcSLYO3"
+      },
+      {
+        urls: "turn:global.relay.metered.ca:443",
+        username: "66060a1f63714991bab68336",
+        credential: "j7hEjSN8cOcSLYO3"
+      },
+      {
+        urls: "turns:global.relay.metered.ca:443?transport=tcp",
+        username: "66060a1f63714991bab68336",
+        credential: "j7hEjSN8cOcSLYO3"
       }
     ];
 
