@@ -6,15 +6,17 @@
   <title>Remote Helper Viewer</title>
   <style>
     body { font-family: system-ui, sans-serif; margin: 16px; background: #111; color: #fff; }
-    .controls { display: flex; gap: 8px; margin-bottom: 12px; }
+    .controls { display: flex; gap: 8px; margin-bottom: 10px; }
     input, button { padding: 10px 14px; font-size: 16px; border-radius: 6px; border: none; }
     button { background: #16a34a; color: #fff; font-weight: 600; cursor: pointer; }
     video { width: 100%; max-height: 75vh; background: #000; border-radius: 8px; }
-    #status { margin-bottom: 10px; color: #cbd5e1; }
+    #status { margin-bottom: 6px; color: #cbd5e1; }
+    #diag { margin-bottom: 12px; font-size: 13px; color: #94a3b8; }
   </style>
 </head>
 <body>
   <div id="status">Status: Enter room code and tap Connect</div>
+  <div id="diag">Routes sent: 0 | Host routes received: 0 | Peer state: new</div>
   <div class="controls">
     <input id="roomInput" value="1994" placeholder="Room Code" />
     <button id="connectBtn">Connect</button>
@@ -24,6 +26,7 @@
   <script>
     const DB_BASE = "https://remote-helper-63fc3-default-rtdb.asia-southeast1.firebasedatabase.app";
     const statusEl = document.getElementById("status");
+    const diagEl = document.getElementById("diag");
     const roomInput = document.getElementById("roomInput");
     const connectBtn = document.getElementById("connectBtn");
     const videoEl = document.getElementById("remoteVideo");
@@ -58,6 +61,12 @@
     let pollTimer = null;
     let offerApplied = false;
     let seenCandidateKeys = new Set();
+    let sentCount = 0;
+
+    function updateDiag() {
+      const state = pc ? pc.connectionState : "closed";
+      diagEl.textContent = `Routes sent: ${sentCount} | Host routes received: ${seenCandidateKeys.size} | Peer state: ${state}`;
+    }
 
     async function readJson(path) {
       const res = await fetch(`${DB_BASE}${path}.json`);
@@ -90,21 +99,36 @@
 
       offerApplied = false;
       seenCandidateKeys = new Set();
+      sentCount = 0;
       statusEl.textContent = `Status: Waiting for host offer in room ${room}...`;
+      updateDiag();
 
       pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+
+      pc.onconnectionstatechange = () => {
+        updateDiag();
+        if (pc.connectionState === "failed") {
+          statusEl.textContent = "Status: Connection failed (network blocked media path)";
+        }
+      };
 
       pc.ontrack = (event) => {
         if (event.streams && event.streams[0]) {
           videoEl.srcObject = event.streams[0];
           statusEl.textContent = "Status: Live screen connected!";
         }
+        updateDiag();
       };
 
       pc.onicecandidate = async (event) => {
         if (event.candidate) {
           try {
-            await pushJson(`/rooms/${room}/viewerCandidates`, event.candidate);
+            const payload = typeof event.candidate.toJSON === "function"
+              ? event.candidate.toJSON()
+              : event.candidate;
+            await pushJson(`/rooms/${room}/viewerCandidates`, payload);
+            sentCount += 1;
+            updateDiag();
           } catch (err) {
             statusEl.textContent = `Status: Candidate error — ${err.message}`;
           }
@@ -139,6 +163,7 @@
               }
             }
           }
+          updateDiag();
         } catch (err) {
           statusEl.textContent = `Status: Connection error — ${err.message}`;
         }
