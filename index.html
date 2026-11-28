@@ -22,7 +22,7 @@
   <video id="remoteVideo" autoplay playsinline muted controls></video>
 
   <script>
-    const NTFY_BASE = "https://ntfy.sh";
+    const DB_BASE = "https://remote-helper-63fc3-default-rtdb.asia-southeast1.firebasedatabase.app";
     const statusEl = document.getElementById("status");
     const roomInput = document.getElementById("roomInput");
     const connectBtn = document.getElementById("connectBtn");
@@ -31,21 +31,30 @@
     let pc = null;
     let pollTimer = null;
     let offerApplied = false;
-    let seenIds = new Set();
+    let seenCandidateKeys = new Set();
 
-    function hostTopic(room) {
-      return `rh-${room}-host`;
+    async function readJson(path) {
+      const res = await fetch(`${DB_BASE}${path}.json`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return await res.json();
     }
 
-    function viewerTopic(room) {
-      return `rh-${room}-viewer`;
-    }
-
-    async function sendSignal(topic, payload) {
-      await fetch(`${NTFY_BASE}/${topic}`, {
+    async function pushJson(path, payload) {
+      const res = await fetch(`${DB_BASE}${path}.json`, {
         method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload)
       });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    }
+
+    async function putJson(path, payload) {
+      const res = await fetch(`${DB_BASE}${path}.json`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
     }
 
     connectBtn.addEventListener("click", async () => {
@@ -54,7 +63,7 @@
       if (pc) pc.close();
 
       offerApplied = false;
-      seenIds = new Set();
+      seenCandidateKeys = new Set();
       statusEl.textContent = `Status: Waiting for host offer in room ${room}...`;
 
       pc = new RTCPeerConnection({
@@ -70,53 +79,42 @@
 
       pc.onicecandidate = async (event) => {
         if (event.candidate) {
-          await sendSignal(viewerTopic(room), {
-            type: "candidate",
-            candidate: event.candidate
-          });
+          await pushJson(`/rooms/${room}/viewerCandidates`, event.candidate);
         }
       };
 
       pollTimer = setInterval(async () => {
         try {
-          const res = await fetch(`${NTFY_BASE}/${hostTopic(room)}/json?poll=1&since=10m`);
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const text = await res.text();
-          const lines = text.trim().split("\n").filter(Boolean);
-
-          for (const line of lines) {
-            const msg = JSON.parse(line);
-            if (msg.event !== "message" || !msg.id || seenIds.has(msg.id)) continue;
-            seenIds.add(msg.id);
-
-            let data;
-            try {
-              data = JSON.parse(msg.message);
-            } catch {
-              continue;
-            }
-
-            if (data.type === "offer" && !offerApplied && data.sdp) {
+          if (!offerApplied) {
+            const offer = await readJson(`/rooms/${room}/offer`);
+            if (offer && offer.sdp) {
               offerApplied = true;
-              await pc.setRemoteDescription(new RTCSessionDescription({
-                type: "offer",
-                sdp: data.sdp
-              }));
+              await pc.setRemoteDescription(new RTCSessionDescription(offer));
               const answer = await pc.createAnswer();
               await pc.setLocalDescription(answer);
-              await sendSignal(viewerTopic(room), {
-                type: "answer",
+              await putJson(`/rooms/${room}/answer`, {
+                type: answer.type,
                 sdp: answer.sdp
               });
               statusEl.textContent = `Status: Answer sent for room ${room}, connecting video...`;
-            } else if (data.type === "candidate" && data.candidate && offerApplied) {
-              await pc.addIceCandidate(new RTCIceCandidate(data.candidate));
+            }
+          }
+
+          if (offerApplied) {
+            const hostCandidates = await readJson(`/rooms/${room}/hostCandidates`);
+            if (hostCandidates && typeof hostCandidates === "object") {
+              for (const [key, cand] of Object.entries(hostCandidates)) {
+                if (!seenCandidateKeys.has(key) && cand) {
+                  seenCandidateKeys.add(key);
+                  await pc.addIceCandidate(new RTCIceCandidate(cand));
+                }
+              }
             }
           }
         } catch (err) {
           statusEl.textContent = `Status: Connection error — ${err.message}`;
         }
-      }, 1500);
+      }, 2000);
     });
   </script>
 </body>
