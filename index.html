@@ -28,6 +28,18 @@
     const connectBtn = document.getElementById("connectBtn");
     const videoEl = document.getElementById("remoteVideo");
 
+    const ICE_SERVERS = [
+      { urls: "stun:stun.l.google.com:19302" },
+      {
+        urls: [
+          "turn:YOUR_TURN_SERVER_HOST:80",
+          "turn:YOUR_TURN_SERVER_HOST:443?transport=tcp"
+        ],
+        username: "YOUR_TURN_USERNAME",
+        credential: "YOUR_TURN_PASSWORD"
+      }
+    ];
+
     let pc = null;
     let pollTimer = null;
     let offerApplied = false;
@@ -66,9 +78,7 @@
       seenCandidateKeys = new Set();
       statusEl.textContent = `Status: Waiting for host offer in room ${room}...`;
 
-      pc = new RTCPeerConnection({
-        iceServers: [{ urls: "stun:stun.l.google.com:19302" }]
-      });
+      pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
 
       pc.ontrack = (event) => {
         if (event.streams && event.streams[0]) {
@@ -79,7 +89,11 @@
 
       pc.onicecandidate = async (event) => {
         if (event.candidate) {
-          await pushJson(`/rooms/${room}/viewerCandidates`, event.candidate);
+          try {
+            await pushJson(`/rooms/${room}/viewerCandidates`, event.candidate);
+          } catch (err) {
+            statusEl.textContent = `Status: Candidate error — ${err.message}`;
+          }
         }
       };
 
