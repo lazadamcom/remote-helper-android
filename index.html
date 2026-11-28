@@ -1,174 +1,404 @@
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Remote Helper Viewer</title>
-  <style>
-    body { font-family: system-ui, sans-serif; margin: 16px; background: #111; color: #fff; }
-    .controls { display: flex; gap: 8px; margin-bottom: 10px; }
-    input, button { padding: 10px 14px; font-size: 16px; border-radius: 6px; border: none; }
-    button { background: #16a34a; color: #fff; font-weight: 600; cursor: pointer; }
-    video { width: 100%; max-height: 75vh; background: #000; border-radius: 8px; }
-    #status { margin-bottom: 6px; color: #cbd5e1; }
-    #diag { margin-bottom: 12px; font-size: 13px; color: #94a3b8; }
-  </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Remote Helper Viewer</title>
+
+<style>
+body {
+  font-family: system-ui, sans-serif;
+  margin: 16px;
+  background: #111;
+  color: white;
+}
+.controls {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+input, button {
+  padding: 12px;
+  border: 0;
+  border-radius: 6px;
+  font-size: 16px;
+}
+input {
+  width: 130px;
+}
+button {
+  background: #16a34a;
+  color: white;
+  font-weight: bold;
+}
+video {
+  width: 100%;
+  max-height: 70vh;
+  background: black;
+  border-radius: 8px;
+}
+.panel {
+  background: #222;
+  padding: 12px;
+  border-radius: 8px;
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+#status {
+  color: #86efac;
+  font-weight: bold;
+}
+#logs {
+  font-size: 13px;
+  color: #cbd5e1;
+  max-height: 180px;
+  overflow-y: auto;
+}
+</style>
 </head>
+
 <body>
-  <div id="status">Status: Enter room code and tap Connect</div>
-  <div id="diag">Routes sent: 0 | Host routes received: 0 | Peer state: new</div>
-  <div class="controls">
-    <input id="roomInput" value="1994" placeholder="Room Code" />
-    <button id="connectBtn">Connect</button>
-  </div>
-  <video id="remoteVideo" autoplay playsinline muted controls></video>
 
-  <script>
-    const DB_BASE = "https://remote-helper-63fc3-default-rtdb.asia-southeast1.firebasedatabase.app";
-    const statusEl = document.getElementById("status");
-    const diagEl = document.getElementById("diag");
-    const roomInput = document.getElementById("roomInput");
-    const connectBtn = document.getElementById("connectBtn");
-    const videoEl = document.getElementById("remoteVideo");
+<h2>Remote Helper Viewer</h2>
 
-    const ICE_SERVERS = [
-      {
-        urls: "stun:stun.relay.metered.ca:80"
-      },
-      {
-        urls: "turn:global.relay.metered.ca:80",
-        username: "66060a1f63714991bab68336",
-        credential: "j7hEjSN8cOcSLYO3"
-      },
-      {
-        urls: "turn:global.relay.metered.ca:80?transport=tcp",
-        username: "66060a1f63714991bab68336",
-        credential: "j7hEjSN8cOcSLYO3"
-      },
-      {
-        urls: "turn:global.relay.metered.ca:443",
-        username: "66060a1f63714991bab68336",
-        credential: "j7hEjSN8cOcSLYO3"
-      },
-      {
-        urls: "turns:global.relay.metered.ca:443?transport=tcp",
-        username: "66060a1f63714991bab68336",
-        credential: "j7hEjSN8cOcSLYO3"
+<div class="panel" id="status">
+Ready. Enter room code.
+</div>
+
+<div class="panel">
+  <div id="peer">Peer: not connected</div>
+  <div id="ice">ICE: new</div>
+  <div id="gathering">Gathering: new</div>
+  <div id="sent">Candidates sent: 0</div>
+  <div id="received">Host candidates received: 0</div>
+</div>
+
+<div class="controls">
+  <input id="roomInput" value="1994"
+         placeholder="Room code">
+  <button id="connectBtn">Connect</button>
+  <button id="stopBtn">Stop</button>
+</div>
+
+<video id="remoteVideo"
+       autoplay playsinline controls></video>
+
+<h3>Connection logs</h3>
+<div class="panel" id="logs"></div>
+
+<script>
+const DB_BASE =
+"https://remote-helper-63fc3-default-rtdb.asia-southeast1.firebasedatabase.app";
+
+// STUN is used for initial diagnostics.
+// TURN will be configured separately using secure credentials.
+const ICE_SERVERS = [
+  {
+    urls: "stun:stun.l.google.com:19302"
+  }
+];
+
+const statusEl = document.getElementById("status");
+const peerEl = document.getElementById("peer");
+const iceEl = document.getElementById("ice");
+const gatheringEl = document.getElementById("gathering");
+const sentEl = document.getElementById("sent");
+const receivedEl = document.getElementById("received");
+const logsEl = document.getElementById("logs");
+
+const roomInput = document.getElementById("roomInput");
+const videoEl = document.getElementById("remoteVideo");
+
+let pc = null;
+let pollTimer = null;
+let room = "";
+let offerApplied = false;
+let sentCount = 0;
+let receivedCount = 0;
+let seenCandidates = new Set();
+let polling = false;
+let stopped = false;
+
+function log(message) {
+  const line = document.createElement("div");
+  line.textContent =
+    new Date().toLocaleTimeString() + " - " + message;
+
+  logsEl.prepend(line);
+}
+
+function status(message) {
+  statusEl.textContent = message;
+  log(message);
+}
+
+function updateDiagnostics() {
+  peerEl.textContent =
+    "Peer: " + (pc ? pc.connectionState : "closed");
+
+  iceEl.textContent =
+    "ICE: " + (pc ? pc.iceConnectionState : "closed");
+
+  gatheringEl.textContent =
+    "Gathering: " + (pc ? pc.iceGatheringState : "closed");
+
+  sentEl.textContent = "Candidates sent: " + sentCount;
+
+  receivedEl.textContent =
+    "Host candidates received: " + receivedCount;
+}
+
+async function firebaseRequest(path, method = "GET", payload) {
+  const options = {
+    method,
+    headers: {
+      "Content-Type": "application/json"
+    }
+  };
+
+  if (payload !== undefined) {
+    options.body = JSON.stringify(payload);
+  }
+
+  const response = await fetch(
+    `${DB_BASE}${path}.json`,
+    options
+  );
+
+  const text = await response.text();
+
+  if (!response.ok) {
+    throw new Error(
+      `Firebase HTTP ${response.status}: ${text}`
+    );
+  }
+
+  let result = null;
+
+  try {
+    result = text ? JSON.parse(text) : null;
+  } catch {
+    throw new Error("Firebase returned invalid JSON");
+  }
+
+  if (result && result.error) {
+    throw new Error("Firebase: " + result.error);
+  }
+
+  return result;
+}
+
+function stopConnection() {
+  stopped = true;
+
+  if (pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+
+  if (pc) {
+    pc.close();
+    pc = null;
+  }
+
+  videoEl.srcObject = null;
+  offerApplied = false;
+  polling = false;
+
+  updateDiagnostics();
+  status("Connection stopped.");
+}
+
+async function connect() {
+  stopConnection();
+
+  stopped = false;
+  room = roomInput.value.trim();
+
+  if (!room) {
+    status("Enter a room code.");
+    return;
+  }
+
+  sentCount = 0;
+  receivedCount = 0;
+  seenCandidates = new Set();
+  offerApplied = false;
+
+  logsEl.innerHTML = "";
+
+  pc = new RTCPeerConnection({
+    iceServers: ICE_SERVERS
+  });
+
+  log("Created WebRTC peer connection.");
+
+  pc.onicecandidate = async (event) => {
+    if (event.candidate) {
+      log("Browser generated ICE candidate.");
+
+      try {
+        const candidate = event.candidate.toJSON();
+
+        await firebaseRequest(
+          `/rooms/${room}/viewerCandidates`,
+          "POST",
+          candidate
+        );
+
+        sentCount++;
+        log("Viewer candidate uploaded successfully.");
+      } catch (error) {
+        log("Viewer candidate upload failed: " + error.message);
       }
-    ];
 
-    let pc = null;
-    let pollTimer = null;
-    let offerApplied = false;
-    let seenCandidateKeys = new Set();
-    let sentCount = 0;
+      updateDiagnostics();
+    } else {
+      log("Browser ICE gathering completed.");
+    }
+  };
 
-    function updateDiag() {
-      const state = pc ? pc.connectionState : "closed";
-      diagEl.textContent = `Routes sent: ${sentCount} | Host routes received: ${seenCandidateKeys.size} | Peer state: ${state}`;
+  pc.onicecandidateerror = (event) => {
+    log("ICE candidate error: " +
+      (event.errorText || event.errorCode || "unknown"));
+  };
+
+  pc.onicegatheringstatechange = () => {
+    updateDiagnostics();
+    log("ICE gathering: " + pc.iceGatheringState);
+  };
+
+  pc.oniceconnectionstatechange = () => {
+    updateDiagnostics();
+    log("ICE connection: " + pc.iceConnectionState);
+  };
+
+  pc.onconnectionstatechange = () => {
+    updateDiagnostics();
+
+    log("Peer connection: " + pc.connectionState);
+
+    if (pc.connectionState === "connected") {
+      status("Live connection established!");
     }
 
-    async function readJson(path) {
-      const res = await fetch(`${DB_BASE}${path}.json`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return await res.json();
+    if (pc.connectionState === "failed") {
+      status("Connection failed. Check ICE and TURN configuration.");
     }
 
-    async function pushJson(path, payload) {
-      const res = await fetch(`${DB_BASE}${path}.json`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
+    if (pc.connectionState === "disconnected") {
+      status("Connection temporarily disconnected.");
+    }
+  };
+
+  pc.onsignalingstatechange = () => {
+    log("Signaling: " + pc.signalingState);
+  };
+
+  pc.ontrack = (event) => {
+    if (event.streams && event.streams[0]) {
+      videoEl.srcObject = event.streams[0];
+
+      videoEl.play().catch(error => {
+        log("Video playback needs user interaction: " + error.message);
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+      status("Remote video track received.");
+    }
+  };
+
+  updateDiagnostics();
+  status("Waiting for host offer in room " + room);
+
+  pollTimer = setInterval(pollSignaling, 2000);
+
+  await pollSignaling();
+}
+
+async function pollSignaling() {
+  if (polling || stopped || !pc) return;
+
+  polling = true;
+
+  try {
+    if (!offerApplied) {
+      const offer = await firebaseRequest(
+        `/rooms/${room}/offer`
+      );
+
+      if (offer && offer.sdp && offer.type) {
+        log("Host offer received.");
+
+        await pc.setRemoteDescription(
+          new RTCSessionDescription(offer)
+        );
+
+        offerApplied = true;
+
+        log("Host offer applied.");
+
+        const answer = await pc.createAnswer();
+
+        await pc.setLocalDescription(answer);
+
+        log("Viewer answer created.");
+
+        await firebaseRequest(
+          `/rooms/${room}/answer`,
+          "PUT",
+          {
+            type: pc.localDescription.type,
+            sdp: pc.localDescription.sdp
+          }
+        );
+
+        status("Answer sent. Gathering connection candidates...");
+      }
     }
 
-    async function putJson(path, payload) {
-      const res = await fetch(`${DB_BASE}${path}.json`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    }
+    if (offerApplied && pc) {
+      const candidates = await firebaseRequest(
+        `/rooms/${room}/hostCandidates`
+      );
 
-    connectBtn.addEventListener("click", async () => {
-      const room = (roomInput.value || "1994").trim();
-      if (pollTimer) clearInterval(pollTimer);
-      if (pc) pc.close();
+      if (candidates && typeof candidates === "object") {
+        for (const [key, candidate] of Object.entries(candidates)) {
+          if (!candidate || seenCandidates.has(key)) continue;
 
-      offerApplied = false;
-      seenCandidateKeys = new Set();
-      sentCount = 0;
-      statusEl.textContent = `Status: Waiting for host offer in room ${room}...`;
-      updateDiag();
-
-      pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
-
-      pc.onconnectionstatechange = () => {
-        updateDiag();
-        if (pc.connectionState === "failed") {
-          statusEl.textContent = "Status: Connection failed (network blocked media path)";
-        }
-      };
-
-      pc.ontrack = (event) => {
-        if (event.streams && event.streams[0]) {
-          videoEl.srcObject = event.streams[0];
-          statusEl.textContent = "Status: Live screen connected!";
-        }
-        updateDiag();
-      };
-
-      pc.onicecandidate = async (event) => {
-        if (event.candidate) {
           try {
-            const payload = typeof event.candidate.toJSON === "function"
-              ? event.candidate.toJSON()
-              : event.candidate;
-            await pushJson(`/rooms/${room}/viewerCandidates`, payload);
-            sentCount += 1;
-            updateDiag();
-          } catch (err) {
-            statusEl.textContent = `Status: Candidate error — ${err.message}`;
+            await pc.addIceCandidate(
+              new RTCIceCandidate(candidate)
+            );
+
+            seenCandidates.add(key);
+            receivedCount++;
+
+            log("Host candidate received and applied.");
+          } catch (error) {
+            log("Host candidate error: " + error.message);
           }
         }
-      };
+      }
+    }
 
-      pollTimer = setInterval(async () => {
-        try {
-          if (!offerApplied) {
-            const offer = await readJson(`/rooms/${room}/offer`);
-            if (offer && offer.sdp) {
-              offerApplied = true;
-              await pc.setRemoteDescription(new RTCSessionDescription(offer));
-              const answer = await pc.createAnswer();
-              await pc.setLocalDescription(answer);
-              await putJson(`/rooms/${room}/answer`, {
-                type: answer.type,
-                sdp: answer.sdp
-              });
-              statusEl.textContent = `Status: Answer sent for room ${room}, connecting video...`;
-            }
-          }
+    updateDiagnostics();
 
-          if (offerApplied) {
-            const hostCandidates = await readJson(`/rooms/${room}/hostCandidates`);
-            if (hostCandidates && typeof hostCandidates === "object") {
-              for (const [key, cand] of Object.entries(hostCandidates)) {
-                if (!seenCandidateKeys.has(key) && cand) {
-                  seenCandidateKeys.add(key);
-                  await pc.addIceCandidate(new RTCIceCandidate(cand));
-                }
-              }
-            }
-          }
-          updateDiag();
-        } catch (err) {
-          statusEl.textContent = `Status: Connection error — ${err.message}`;
-        }
-      }, 2000);
-    });
-  </script>
+  } catch (error) {
+    status("Signaling error: " + error.message);
+  } finally {
+    polling = false;
+  }
+}
+
+document.getElementById("connectBtn")
+  .addEventListener("click", connect);
+
+document.getElementById("stopBtn")
+  .addEventListener("click", stopConnection);
+
+updateDiagnostics();
+</script>
+
 </body>
 </html>
