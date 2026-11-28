@@ -1,5 +1,6 @@
 package com.example.remotehelper;
 
+import android.util.Log;
 import android.app.Activity;
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -301,16 +302,27 @@ public class ScreenShareService extends Service {
     }
 
     private void sendIceCandidate(String nodeName, IceCandidate candidate) {
-        ioExecutor.execute(() -> {
-            try {
-                JSONObject body = new JSONObject();
-                body.put("sdpMid", candidate.sdpMid);
-                body.put("sdpMLineIndex", candidate.sdpMLineIndex);
-                body.put("candidate", candidate.sdp);
-                httpPost(FIREBASE_DB_URL + "/rooms/" + roomCode + "/" + nodeName + ".json", body.toString());
-            } catch (Exception ignored) {}
-        });
-    }
+    ioExecutor.execute(() -> {
+        try {
+            JSONObject body = new JSONObject();
+            body.put("sdpMid", candidate.sdpMid);
+            body.put("sdpMLineIndex", candidate.sdpMLineIndex);
+            body.put("candidate", candidate.sdp);
+
+            String url = FIREBASE_DB_URL + "/rooms/"
+                    + roomCode + "/" + nodeName + ".json";
+
+            httpPost(url, body.toString());
+
+            Log.d("RemoteHelper",
+                    "ICE candidate uploaded: " + nodeName);
+
+        } catch (Exception e) {
+            Log.e("RemoteHelper",
+                    "ICE candidate upload failed: " + nodeName, e);
+        }
+    });
+}
 
     private void pollRemoteSignaling() {
         ioExecutor.execute(() -> {
