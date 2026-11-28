@@ -9,6 +9,10 @@ import android.os.Looper;
 import androidx.annotation.Nullable;
 
 import org.json.JSONObject;
+import org.webrtc.IceCandidate;
+import org.webrtc.PeerConnection;
+import org.webrtc.SdpObserver;
+import org.webrtc.SessionDescription;
 
 import java.io.BufferedReader;
 import java.io.InputStream;
@@ -41,6 +45,9 @@ public class ScreenShareService extends Service {
     private volatile boolean answerApplied = false;
     private String currentRoom = "1994";
 
+    @Nullable
+    private PeerConnection peerConnection;
+
     private final Runnable pollRoomRunnable = new Runnable() {
         @Override
         public void run() {
@@ -53,9 +60,7 @@ public class ScreenShareService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
-            isRunning = false;
-            mainHandler.removeCallbacks(pollRoomRunnable);
-            stopSelf();
+            stopSharing();
             return START_NOT_STICKY;
         }
 
@@ -70,8 +75,8 @@ public class ScreenShareService extends Service {
         answerApplied = false;
         seenViewerCandidateKeys.clear();
 
-        // TODO 1: Create your PeerConnection + MediaProjection screen track,
-        // create an SDP offer, setLocalDescription(offer), and call:
+        // TODO 1: Start foreground service notification + MediaProjection + PeerConnection,
+        // create SDP offer, setLocalDescription(offer), and call:
         // sendOfferToViewer(currentRoom, offer.type.canonicalForm(), offer.description);
 
         mainHandler.removeCallbacks(pollRoomRunnable);
@@ -105,6 +110,17 @@ public class ScreenShareService extends Service {
         });
     }
 
+    public void onHostIceCandidate(IceCandidate iceCandidate) {
+        if (iceCandidate != null) {
+            sendHostCandidate(
+                    currentRoom,
+                    iceCandidate.sdpMid,
+                    iceCandidate.sdpMLineIndex,
+                    iceCandidate.sdp
+            );
+        }
+    }
+
     private void pollFirebaseRoom(String room) {
         networkExecutor.execute(() -> {
             try {
@@ -115,9 +131,7 @@ public class ScreenShareService extends Service {
                         String sdp = answerJson.optString("sdp", "");
                         if (!sdp.isEmpty()) {
                             answerApplied = true;
-                            mainHandler.post(() -> {
-                                // TODO 2: Apply remote answer SDP to your PeerConnection
-                            });
+                            mainHandler.post(() -> applyRemoteAnswer(sdp));
                         }
                     }
                 }
@@ -137,9 +151,7 @@ public class ScreenShareService extends Service {
                             int sdpMLineIndex = candObj.optInt("sdpMLineIndex", 0);
                             String candidate = candObj.optString("candidate", "");
                             if (!candidate.isEmpty()) {
-                                mainHandler.post(() -> {
-                                    // TODO 3: Add remote ICE candidate to your PeerConnection
-                                });
+                                mainHandler.post(() -> addRemoteCandidate(sdpMid, sdpMLineIndex, candidate));
                             }
                         }
                     }
@@ -147,6 +159,39 @@ public class ScreenShareService extends Service {
             } catch (Exception ignored) {
             }
         });
+    }
+
+    // TODO 2: Applies the viewer's SDP answer to PeerConnection
+    private void applyRemoteAnswer(String answerSdp) {
+        if (peerConnection == null) return;
+        SessionDescription remoteAnswer = new SessionDescription(
+                SessionDescription.Type.ANSWER,
+                answerSdp
+        );
+        peerConnection.setRemoteDescription(new SdpObserver() {
+            @Override
+            public void onCreateSuccess(SessionDescription sdp) {
+            }
+
+            @Override
+            public void onSetSuccess() {
+            }
+
+            @Override
+            public void onCreateFailure(String error) {
+            }
+
+            @Override
+            public void onSetFailure(String error) {
+            }
+        }, remoteAnswer);
+    }
+
+    // TODO 3: Adds a viewer's ICE candidate to PeerConnection
+    private void addRemoteCandidate(String sdpMid, int sdpMLineIndex, String candidateSdp) {
+        if (peerConnection == null) return;
+        IceCandidate remoteCandidate = new IceCandidate(sdpMid, sdpMLineIndex, candidateSdp);
+        peerConnection.addIceCandidate(remoteCandidate);
     }
 
     private String getJson(String endpointUrl) throws Exception {
@@ -199,10 +244,24 @@ public class ScreenShareService extends Service {
         }
     }
 
+    private void stopSharing() {
+        isRunning = false;
+        mainHandler.removeCallbacks(pollRoomRunnable);
+        if (peerConnection != null) {
+            peerConnection.close();
+            peerConnection = null;
+        }
+        stopSelf();
+    }
+
     @Override
     public void onDestroy() {
         isRunning = false;
         mainHandler.removeCallbacks(pollRoomRunnable);
+        if (peerConnection != null) {
+            peerConnection.close();
+            peerConnection = null;
+        }
         networkExecutor.shutdownNow();
         super.onDestroy();
     }
