@@ -56,6 +56,8 @@ public class ScreenShareService extends Service {
     public static final String EXTRA_ROOM_CODE = "extra_room_code";
 
     private static final String FIREBASE_DB_URL = "https://remote-helper-63fc3-default-rtdb.asia-southeast1.firebasedatabase.app";
+    private static final String TURN_USERNAME = "66060a1f63714991bab68336";
+    private static final String TURN_CREDENTIAL = "j7hEjSN8cOcSLYO3";
     private static final long POLL_INTERVAL_MS = 2000L;
 
     private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
@@ -150,7 +152,34 @@ public class ScreenShareService extends Service {
                 .createPeerConnectionFactory();
 
         List<PeerConnection.IceServer> iceServers = new ArrayList<>();
-        iceServers.add(PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer());
+        iceServers.add(
+                PeerConnection.IceServer.builder("stun:stun.relay.metered.ca:80")
+                        .createIceServer()
+        );
+        iceServers.add(
+                PeerConnection.IceServer.builder("turn:global.relay.metered.ca:80")
+                        .setUsername(TURN_USERNAME)
+                        .setPassword(TURN_CREDENTIAL)
+                        .createIceServer()
+        );
+        iceServers.add(
+                PeerConnection.IceServer.builder("turn:global.relay.metered.ca:80?transport=tcp")
+                        .setUsername(TURN_USERNAME)
+                        .setPassword(TURN_CREDENTIAL)
+                        .createIceServer()
+        );
+        iceServers.add(
+                PeerConnection.IceServer.builder("turn:global.relay.metered.ca:443")
+                        .setUsername(TURN_USERNAME)
+                        .setPassword(TURN_CREDENTIAL)
+                        .createIceServer()
+        );
+        iceServers.add(
+                PeerConnection.IceServer.builder("turns:global.relay.metered.ca:443?transport=tcp")
+                        .setUsername(TURN_USERNAME)
+                        .setPassword(TURN_CREDENTIAL)
+                        .createIceServer()
+        );
 
         PeerConnection.RTCConfiguration rtcConfig = new PeerConnection.RTCConfiguration(iceServers);
         rtcConfig.sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN;
